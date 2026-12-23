@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mapa Mundial | Crônicas do Reino</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header><h1>Mapa Mundial</h1></header>
+<div class="editor">
+  <aside>
+    <p id="status" role="status"></p>
+    <button id="turn" class="primario">Encerrar turno</button>
+    <button id="source"></button>
+    <a class="botao" href="map-creator.html">Criar mapa</a>
+    <p>Toque num tile destacado para ver a rota e toque de novo para andar. Círculos vermelhos são bandidos.</p>
+  </aside>
+  <main><canvas id="map" width="800" height="600" aria-label="Região ao redor do herói"></canvas></main>
+</div>
+<script src="js/smart-map-gen.js"></script>
+<script src="js/session-bridge.js"></script>
+<script>
+(function () {
+  var M = CDR_SMART_MAP, S = CDR_SESSION, W = M.WIDTH, MAXPA = 12;
+  var $ = function (id) { return document.getElementById(id); };
+  var params = new URLSearchParams(location.search), seed = +params.get('seed') || 1234;
+  var custom = params.get('padrao') ? null : M.loadFromLocalStorage();
+  var world = custom || M.smartComplete(M.create(seed));
+  var key = custom ? 'c' + JSON.parse(localStorage.getItem(M.STORAGE_KEY)).savedAt : 's' + seed;
+  var x0 = 0, y0 = 0, chosen = null;
+
+  function step(i) {
+    var x = i % W, out = [];
+    if (x > 0) out.push(i - 1);
+    if (x < W - 1) out.push(i + 1);
+    if (i >= W) out.push(i - W);
+    if (i < M.TOTAL_TILES - W) out.push(i + W);
+    return out.filter(function (n) { return M.COST[world.terrain[n]]; });
+  }
+  function dijkstra(start, limit, stops) {
+    var dist = new Map([[start, 0]]), prev = new Map(), buckets = [[start]];
+    for (var d = 0; d <= limit; d++) (buckets[d] || []).forEach(function (i) {
+      if (dist.get(i) !== d || (i !== start && stops.has(i))) return;
+      step(i).forEach(function (n) {
+        var nd = d + M.COST[world.terrain[n]];
+        if (nd <= limit && (!dist.has(n) || nd < dist.get(n))) {
+          dist.set(n, nd); prev.set(n, i); (buckets[nd] = buckets[nd] || []).push(n);
+        }
+      });
+    });
+    return { dist: dist, prev: prev };
+  }
+  function firstPos() {
+    var s = world.settlements[0];
+    if (s && M.COST[world.terrain[s.y * W + s.x]]) return s.y * W + s.x;
+    var mid = 125 * W + 157;
+    for (var r = 0; r < M.TOTAL_TILES; r++) {
+      var i = (mid + r) % M.TOTAL_TILES;
+      if (M.COST[world.terrain[i]]) return i;
+    }
+    return mid;
+  }
+
+  var state = S.get('cdr_map_state', null);
+  if (!state || state.key !== key) state = { key: key, pos: firstPos(), turn: 1, pa: MAXPA };
+
+  // Bandidos em posições fixas, só em terra alcançável.
+  var land = [state.pos], seen = new Set(land);
+  for (var h = 0; h < land.length; h++) step(land[h]).forEach(function (n) { if (!seen.has(n)) { seen.add(n); land.push(n); } });
+  land.sort(function (a, b) { return a - b; });
+  var cleared = S.get('cdr_cleared_encounters', []), bandits = new Map(), origin = firstPos();
+  for (var b = 0, k = 1; b < 20 && k < 500; k++) {
+    var t = land[(k * 7919 + world.seed) % land.length];
+    if (Math.abs(t % W - origin % W) + Math.abs(Math.floor(t / W) - Math.floor(origin / W)) < 8 || bandits.has(t)) continue;
+    bandits.set(t, key + ':b' + b++);
+  }
+  bandits.forEach(function (id, pos) { if (cleared.indexOf(id) >= 0) bandits.delete(pos); });
+
+  var canvas = $('map'), ctx = canvas.getContext('2d'), area;
+  function draw() {
+    area = dijkstra(state.pos, state.pa, bandits);
+    var hx = state.pos % W, hy = Math.floor(state.pos / W);
+    x0 = Math.max(0, Math.min(W - 40, hx - 20)); y0 = Math.max(0, Math.min(M.HEIGHT - 30, hy - 15));
+    var route = new Set();
+    for (var j = chosen; j !== null && j !== undefined; j = area.prev.get(j)) route.add(j);
+    for (var y = 0; y < 30; y++) for (var x = 0; x < 40; x++) {
+      var i = (y + y0) * W + x + x0, t = world.terrain[i], c = M.COLORS[t];
+      var v = t === 1 ? (M.grassVariant(x + x0, y + y0, world.seed) - 2) * 7 : 0;
+      ctx.fillStyle = 'rgb(' + (c[0] + v) + ',' + (c[1] + v) + ',' + (c[2] + v) + ')';
+      ctx.fillRect(x * 20, y * 20, 20, 20);
+      if (area.dist.has(i)) { ctx.fillStyle = route.has(i) ? 'rgba(255,220,120,.75)' : 'rgba(255,255,255,.22)'; ctx.fillRect(x * 20 + 1, y * 20 + 1, 18, 18); }
+      if (bandits.has(i)) dot(x, y, '#b83a2e');
+      if (i === state.pos) dot(x, y, '#d4a44d');
+      if (world.settlements.some(function (s) { return s.y * W + s.x === i; })) { ctx.fillStyle = '#fff'; ctx.font = '18px serif'; ctx.fillText('★', x * 20 + 2, y * 20 + 17); }
+    }
+    $('status').textContent = 'Turno ' + state.turn + ', ' + state.pa + ' PA. Posição ' + hx + ', ' + hy + '. Bandos restantes: ' + bandits.size + '.';
+    S.set('cdr_map_state', state);
+  }
+  function dot(x, y, color) {
+    ctx.fillStyle = color; ctx.strokeStyle = '#12100d'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x * 20 + 10, y * 20 + 10, 8, 0, 7); ctx.fill(); ctx.stroke();
+  }
+
+  canvas.onclick = function (e) {
+    var r = canvas.getBoundingClientRect();
+    var x = Math.floor((e.clientX - r.left - canvas.clientLeft) * 40 / canvas.clientWidth);
+    var y = Math.floor((e.clientY - r.top - canvas.clientTop) * 30 / canvas.clientHeight);
+    var i = (y + y0) * W + x + x0;
+    if (!area.dist.has(i) || i === state.pos) return;
+    if (chosen !== i) { chosen = i; return draw(); }
+    var before = area.prev.get(i);
+    chosen = null; state.pa -= area.dist.get(i);
+    if (!bandits.has(i)) { state.pos = i; return draw(); }
+    state.pos = before;
+    S.set('cdr_map_state', state);
+    var ok = S.set('cdr_pending_battle', { roomCode: params.get('sala'), encounterId: bandits.get(i),
+      hero: S.get('cdr_active_session', null), enemy: { bandit: 4, enemyArcher: 2 },
+      seed: world.seed, worldSeed: world.seed, startedAt: Date.now() });
+    if (ok) location.href = S.url('index.html'); else $('status').textContent = 'O navegador bloqueou o armazenamento.';
+  };
+  $('turn').onclick = function () { state.turn++; state.pa = MAXPA; chosen = null; draw(); };
+  $('source').textContent = custom ? 'Usar mapa padrão' : 'Usar meu mapa salvo';
+  $('source').onclick = function () {
+    if (custom) params.set('padrao', '1'); else params.delete('padrao');
+    location.search = params.toString();
+  };
+  draw();
+})();
+</script>
+</body>
+</html>
