@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nova Partida | Crônicas do Reino</title>
+<link rel="stylesheet" href="styles.css">
+<style>main{max-width:460px;margin:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+input[type=text]{font:inherit;background:var(--painel2);color:var(--texto);border:1px solid var(--borda);padding:8px}
+.linha{display:flex;justify-content:space-between;align-items:center}fieldset{border:1px solid var(--borda)}fieldset label{flex-direction:row}</style>
+</head>
+<body>
+<header><h1>Crônicas do Reino</h1></header>
+<main>
+  <label>Nome do herói<input id="name" type="text" maxlength="24" value="Aldric"></label>
+  <label>Reino<select id="kingdom"></select></label>
+  <label>Kit inicial<select id="kit"><option>Guarda de Escudo</option><option>Explorador</option><option>Cavaleiro Errante</option></select></label>
+  <h2>Atributos</h2>
+  <div id="attrs"></div>
+  <fieldset id="traits"><legend>Traços (até 2)</legend></fieldset>
+  <p id="summary" role="status"></p>
+  <button id="start" class="primario">Começar aventura</button>
+</main>
+<script src="js/session-bridge.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var NAMES = { forca: 'Força', agi: 'Agilidade', vigor: 'Vigor', int: 'Inteligência', car: 'Carisma' };
+  var KINGDOMS = [
+    ['Reino do Norte', '#3b82f6', { vigor: 1, moral: 4 }],
+    ['Império Solar', '#d4a44d', { car: 1, limite: 6, moral: 2 }],
+    ['Liga Costeira', '#10b981', { agi: 1, vel: 0.4, limite: 2 }],
+    ['Clã das Ilhas', '#a855f7', { forca: 1, dano: 2, moral: 2 }],
+    ['Marca Ocidental', '#ef4444', { vigor: 1, def: 2, limite: 2 }],
+    ['Ducado Boreal', '#06b6d4', { int: 1, moral: 4, limite: 2 }]];
+  var TRAITS = [
+    ['Líder Nato', { car: 2, limite: 6, dano: -1 }],
+    ['Veterano de Cerco', { forca: 1, vigor: 1, hp: 12, car: -1 }],
+    ['Batedor', { agi: 2, vel: 0.6, def: -2 }],
+    ['Estrategista', { int: 2, moral: 6, hp: -8 }],
+    ['Implacável', { dano: 4, moral: -6 }],
+    ['Diplomata', { car: 1, moral: 5, limite: 4, forca: -1 }]];
+  var attr = { forca: 5, agi: 5, vigor: 5, int: 5, car: 5 };
+
+  KINGDOMS.forEach(function (k, i) { $('kingdom').add(new Option(k[0], i)); });
+  TRAITS.forEach(function (t, i) {
+    var l = document.createElement('label'), c = document.createElement('input');
+    c.type = 'checkbox'; c.value = i; c.onchange = function () {
+      if (chosen().length > 2) c.checked = false;
+      update();
+    };
+    l.append(c, ' ' + t[0]); $('traits').append(l);
+  });
+  function chosen() { return Array.from(document.querySelectorAll('#traits input:checked')).map(function (c) { return TRAITS[c.value]; }); }
+  function free() { return 15 - Object.keys(attr).reduce(function (s, k) { return s + attr[k] - 5; }, 0); }
+
+  // Premissa: bônus por ponto contam acima de 5; bases 45 HP, 12 dano, 5 def, 5 vel, 50 moral, 20 tropas.
+  function derived() {
+    var mods = {};
+    [KINGDOMS[$('kingdom').value][2]].concat(chosen().map(function (t) { return t[1]; })).forEach(function (m) {
+      Object.keys(m).forEach(function (k) { mods[k] = (mods[k] || 0) + m[k]; });
+    });
+    var g = function (k) { return mods[k] || 0; };
+    var p = function (k) { return attr[k] + g(k) - 5; };
+    return {
+      hp: Math.round(45 + 3 * p('forca') + 10 * p('vigor') + g('hp')),
+      atk: Math.round(12 + 1.8 * p('forca') + 0.6 * p('agi') + g('dano')),
+      def: Math.round(5 + 0.4 * p('agi') + 0.8 * p('vigor') + g('def')),
+      speed: Math.round((5 + 0.18 * p('agi') + g('vel')) * 100) / 100,
+      moral: Math.round(50 + 1.5 * p('int') + 3 * p('car') + g('moral')),
+      limit: 20 + p('int') + 4 * p('car') + g('limite')
+    };
+  }
+  function update() {
+    $('attrs').textContent = '';
+    Object.keys(NAMES).forEach(function (k) {
+      var row = document.createElement('div'), box = document.createElement('span');
+      row.className = 'linha'; row.append(NAMES[k], box);
+      [-1, 1].forEach(function (d) {
+        var b = document.createElement('button');
+        b.textContent = d < 0 ? '−' : '+'; b.setAttribute('aria-label', (d < 0 ? 'Diminuir ' : 'Aumentar ') + NAMES[k]);
+        b.disabled = d < 0 ? attr[k] <= 3 : attr[k] >= 15 || free() <= 0;
+        b.onclick = function () { attr[k] += d; update(); };
+        box.append(b); if (d < 0) box.append(' ' + attr[k] + ' ');
+      });
+      $('attrs').append(row);
+    });
+    var s = derived();
+    $('summary').textContent = 'Pontos livres: ' + free() + '. HP ' + s.hp + ', dano ' + s.atk + ', defesa ' + s.def + ', velocidade ' + s.speed + ', moral ' + s.moral + ', limite de tropas ' + s.limit + '.';
+  }
+  $('kingdom').onchange = update;
+  $('start').onclick = function () {
+    var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', code = '';
+    for (var i = 0; i < 6; i++) code += abc[Math.floor(Math.random() * abc.length)];
+    var k = KINGDOMS[$('kingdom').value];
+    var ok = CDR_SESSION.set('cdr_active_session', { name: $('name').value.trim() || 'Aldric', kingdom: k[0], color: k[1],
+      kit: $('kit').value, attributes: attr, traits: chosen().map(function (t) { return t[0]; }), stats: derived(), seed: 1234 });
+    if (!ok) { $('summary').textContent = 'O navegador bloqueou o armazenamento.'; return; }
+    CDR_SESSION.remove('cdr_map_state'); CDR_SESSION.remove('cdr_cleared_encounters'); CDR_SESSION.remove('cdr_pending_battle');
+    location.href = 'mapa.html?sala=' + code;
+  };
+  update();
+})();
+</script>
+</body>
+</html>
