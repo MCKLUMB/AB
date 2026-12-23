@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Criador de Mapas | Crônicas do Reino</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header><h1>Criador de Mapas</h1></header>
+<div class="editor">
+  <aside>
+    <label>Pincel
+      <select id="tool">
+        <option value="1">Grama</option><option value="0">Água</option><option value="2">Estrada</option>
+        <option value="3">Floresta</option><option value="4">Colina</option><option value="5">Montanha</option>
+        <option value="capital">★ Capital</option>
+      </select>
+    </label>
+    <label>Raio do pincel: <output id="radiusOut">8</output><input id="radius" type="range" min="1" max="18" value="8"></label>
+    <label>Importar mapa base<input id="image" type="file" accept=".png,.jpg,.jpeg,.webp"></label>
+    <button id="complete" class="primario">Completar com IA</button>
+    <button id="clear">Limpar (água)</button>
+    <button id="save">Salvar para o jogo</button>
+    <button id="export">Exportar .json</button>
+    <label>Importar .json<input id="json" type="file" accept=".json"></label>
+    <p id="status" role="status">Desenhe o mundo ou importe uma imagem.</p>
+  </aside>
+  <main><canvas id="map" width="314" height="250" aria-label="Mapa de 314 por 250 tiles"></canvas></main>
+</div>
+<script src="js/smart-map-gen.js"></script>
+<script>
+(function () {
+  var M = window.CDR_SMART_MAP, $ = function (id) { return document.getElementById(id); };
+  var canvas = $('map'), ctx = canvas.getContext('2d'), image = ctx.createImageData(M.WIDTH, M.HEIGHT);
+  var world = M.loadFromLocalStorage() || M.create(Date.now() % 100000), painting = false;
+
+  function draw() {
+    for (var i = 0; i < M.TOTAL_TILES; i++) {
+      var t = world.terrain[i], c = M.COLORS[t];
+      var shade = t === 1 ? (M.grassVariant(i % M.WIDTH, Math.floor(i / M.WIDTH), world.seed) - 2) * 6 : 0;
+      image.data.set([c[0] + shade, c[1] + shade, c[2] + shade, 255], i * 4);
+    }
+    ctx.putImageData(image, 0, 0);
+    ctx.font = '12px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    world.settlements.forEach(function (s) {
+      ctx.fillStyle = '#12100d'; ctx.beginPath(); ctx.arc(s.x, s.y, 7, 0, 7); ctx.fill();
+      ctx.fillStyle = '#d4a44d'; ctx.fillText('★', s.x, s.y);
+    });
+  }
+  function say(text) { $('status').textContent = text; }
+
+  function paint(ev) {
+    var r = canvas.getBoundingClientRect();
+    var cx = Math.floor((ev.clientX - r.left - canvas.clientLeft) * M.WIDTH / canvas.clientWidth);
+    var cy = Math.floor((ev.clientY - r.top - canvas.clientTop) * M.HEIGHT / canvas.clientHeight);
+    if (cx < 0 || cy < 0 || cx >= M.WIDTH || cy >= M.HEIGHT) return;
+    var tool = $('tool').value, rad = +$('radius').value;
+    if (tool === 'capital') {
+      if (world.settlements.length >= 250) return;
+      var i = cy * M.WIDTH + cx;
+      world.terrain[i] = 1; world.locked[i] = 1;
+      world.settlements.push({ x: cx, y: cy, name: 'Capital ' + (world.settlements.length + 1), type: 'capital' });
+      painting = false;
+    } else {
+      for (var y = Math.max(0, cy - rad); y <= Math.min(M.HEIGHT - 1, cy + rad); y++)
+        for (var x = Math.max(0, cx - rad); x <= Math.min(M.WIDTH - 1, cx + rad); x++)
+          if (Math.hypot(x - cx, y - cy) <= rad - 0.5) {
+            var k = y * M.WIDTH + x;
+            world.terrain[k] = +tool; world.locked[k] = 1;
+            if (+tool === 0 || +tool === 5)
+              world.settlements = world.settlements.filter(function (s) { return s.x !== x || s.y !== y; });
+          }
+    }
+    draw();
+  }
+  canvas.onpointerdown = function (e) { painting = true; canvas.setPointerCapture(e.pointerId); paint(e); };
+  canvas.onpointermove = function (e) { if (painting) paint(e); };
+  canvas.onpointerup = canvas.onpointercancel = function () { painting = false; };
+  $('radius').oninput = function () { $('radiusOut').textContent = this.value; };
+
+  $('complete').onclick = function () {
+    say('Gerando o mundo…');
+    setTimeout(function () { M.smartComplete(world); draw(); say('Mundo completado.'); }, 30);
+  };
+  $('clear').onclick = function () {
+    world = M.create(Date.now() % 100000); draw(); say('Mapa limpo.');
+  };
+  $('save').onclick = function () {
+    say(M.saveToLocalStorage(world) ? 'Mapa salvo neste navegador.' : 'Não foi possível salvar. Use Exportar .json.');
+  };
+  $('export').onclick = function () {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([M.exportWorldJson(world)], { type: 'application/json' }));
+    a.download = 'mundo-' + world.seed + '.json'; a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  };
+  $('json').onchange = function () {
+    var file = this.files[0]; this.value = '';
+    if (file) file.text().then(function (t) { world = M.importWorldJson(t); draw(); say('Mapa importado.'); })
+      .catch(function (e) { say('Arquivo não importado: ' + e.message); });
+  };
+  $('image').onchange = function () {
+    var file = this.files[0]; this.value = '';
+    if (!file) return;
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () { M.importFromImage(world, img); URL.revokeObjectURL(url); draw(); say('Imagem convertida em terreno.'); };
+    img.onerror = function () { URL.revokeObjectURL(url); say('Não consegui ler essa imagem.'); };
+    img.src = url;
+  };
+  draw();
+})();
+</script>
+</body>
+</html>
