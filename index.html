@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Batalha | Crônicas do Reino</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+#board{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;max-width:720px}
+#board button{aspect-ratio:1;padding:0;background:#3f5530;font:700 14px/1.1 Georgia,serif;min-width:0}
+#board .ally{background:#2f5f9e}#board .foe{background:#8e2f27}#board .rock{background:#55504c}
+#board .can{background:#7d8f45}#board .target,#board .sel{outline:3px solid var(--ouro);outline-offset:-3px}
+#board .done{opacity:.55}
+</style>
+</head>
+<body>
+<header><h1>Batalha Tática</h1></header>
+<div class="editor">
+  <aside>
+    <p id="status" role="status"></p>
+    <button id="end" class="primario">Encerrar turno</button>
+    <a id="back" class="botao" href="mapa.html">Voltar ao mapa</a>
+    <p>Toque numa tropa azul, mova para um tile claro e ataque um alvo contornado.</p>
+  </aside>
+  <main><div id="board"></div></main>
+</div>
+<script src="js/data.js"></script>
+<script src="js/session-bridge.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
